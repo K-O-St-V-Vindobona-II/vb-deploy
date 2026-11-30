@@ -8,7 +8,9 @@ ContainerName=logging-dozzle
 # Pinned to an exact version: nothing refreshes this container automatically,
 # so the version is bumped on purpose after reading the release notes. The
 # container holds the Podman API socket, which is why it has to stay current.
-Image=docker.io/amir20/dozzle:v10.6.11
+# The digest (of the multi-architecture index) makes sure the tag cannot be
+# moved to a different image unnoticed; the tag only keeps the line readable.
+Image=docker.io/amir20/dozzle:v11.5.0@sha256:74600d62dd73a72a5d36fbd0c98af649203df921d74310b7ed383ef63392358e
 
 # Read-only only protects the socket file itself. Every API call is still
 # possible through it, including creating privileged containers. The viewer is
@@ -26,6 +28,18 @@ PublishPort=127.0.0.1:8081:8080
 Environment=DOZZLE_BASE=/logging/dozzle
 Environment=DOZZLE_NO_ANALYTICS=true
 Environment=TZ=Europe/Vienna
+# Dozzle stays a read-only log viewer behind the basic auth of Caddy. Its own
+# setup wizard (login, actions, cloud, self-update) would open on every start,
+# because nothing here is kept in /data, and could not store anything anyway.
+Environment=DOZZLE_DISABLE_SETUP_WIZARD=true
+# Off by default today; set explicitly so a changed default in a later
+# release cannot hand out container control or a shell through the socket.
+Environment=DOZZLE_ENABLE_ACTIONS=false
+Environment=DOZZLE_ENABLE_SHELL=false
+# The image is pinned above, so update hints from GitHub or Docker Hub would
+# only be noise and outgoing requests.
+Environment=DOZZLE_RELEASE_CHECK_MODE=manual
+Environment=DOZZLE_IMAGE_CHECK_MODE=off
 
 ReadOnly=true
 NoNewPrivileges=true

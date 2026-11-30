@@ -173,7 +173,7 @@ Two timers run on the host: `podman-auto-update.timer` (nightly, see [1.7](#17-h
 - **Two Linux users on the host.** **`service`** runs all containers and has no `sudo` and no administrative group (only `systemd-journal`, to read logs). **`admin`** has `sudo` without a password and is used only by `setup_vps.yml`; it never runs a container. A container escape therefore ends at the rights of an ordinary user.
 - **One operator key, no passwords.** SSH is key-only for everyone: no `root` login, only `admin` and `service` are allowed, and both accounts have a locked password (`/etc/ssh/sshd_config.d/00-vb-hardening.conf`, set by `setup_vps.yml`). The `authorized_keys` of both users contain exactly the keys listed under `operator_public_keys` in the inventory of the stage; every other key is removed on each `./vb setup`. The private key is stored vault-encrypted in `vb-access` and exists unencrypted only in memory while `./vb` runs.
 - **What that means.** Whoever has the operator key can do everything on the host, including `sudo`. That is a deliberate simplification for a small club: the key is protected by the Vault password and by the private repository, and [Appendix C](#appendix-c-access-and-handover) describes what to do when a person leaves. `./vb setup` refuses to run if the key it connects with is not in the list (it would delete its own access), and before it closes `root` and password logins it proves that the key really logs in as `admin` and as `service`.
-- Firewall: only ports 22, 80 and 443 are open (UFW on Debian, firewalld on the Red Hat and SUSE families). Security updates install automatically; a pending reboot stays a manual decision.
+- Firewall: only ports 22, 80 and 443 are open (UFW on Debian, firewalld on the Red Hat and SUSE families). Security updates install automatically. On Debian the host restarts by itself at 02:30 in the night after an update that needs a restart (kernel, libc), between the nightly image update and the backup; on the Red Hat and SUSE families such a restart stays a manual step.
 - Dozzle gets the Podman API socket of `service`, which is full control over every rootless container. Its basic-auth credential is therefore as sensitive as the secrets of the system. It must be long and random; access can additionally be limited to IP ranges with the inventory variable `logging_allowed_cidrs`.
 - Caddy sets a strict Content-Security-Policy for `intern` and `www`, security headers for all sites, and removes the `Server` header.
 
@@ -485,7 +485,7 @@ The tool picks the login by itself:
 ./vb setup production-new
 ```
 
-It asks for the Vault password (`Vault password:`) and, on a raw host, right after it for the root password of the provider (`SSH password:`); a run started without a terminal waits at the second question without an error. It prints which situation it found. In this order the playbook: installs updates and the required packages, checks that Podman is version 5 or newer, creates the users `admin` and `service` without passwords, allows `admin` passwordless `sudo`, makes the journal persistent, installs exactly the operator keys of the inventory for both users, enables linger for `service` (containers survive logout), tunes the kernel for rootless Podman, **reboots** (once), opens the firewall for 22, 80 and 443, **proves that the operator key logs in as `admin` and as `service` and that `admin` has `sudo`**, and only then hardens SSH (key-only, no `root`) and locks the passwords of both users. If the proof fails, the run stops while the old way in is still open.
+It asks for the Vault password (`Vault password:`) and, on a raw host, right after it for the root password of the provider (`SSH password:`); a run started without a terminal waits at the second question without an error. It prints which situation it found. In this order the playbook: installs updates and the required packages, sets the timezone to Europe/Vienna (the zone of the scheduled jobs), turns on the automatic security updates, checks that Podman is version 5 or newer, creates the users `admin` and `service` without passwords, allows `admin` passwordless `sudo`, makes the journal persistent, installs exactly the operator keys of the inventory for both users, enables linger for `service` (containers survive logout), tunes the kernel for rootless Podman, **reboots** (once), opens the firewall for 22, 80 and 443, **proves that the operator key logs in as `admin` and as `service` and that `admin` has `sudo`**, and only then hardens SSH (key-only, no `root`) and locks the passwords of both users. If the proof fails, the run stops while the old way in is still open.
 
 A full system upgrade takes several minutes (on Rocky Linux about ten). The provider's `root` password stays valid at the provider's console and is only useful there. Running `./vb setup` again later verifies the configuration; it reports no change on a host that is up to date.
 
@@ -632,14 +632,14 @@ All times are Vienna time. The page **System → Scheduler** shows the same info
 | `cleanup` | hourly | all | Deletes expired sessions, reset tokens, old activity logs, sent mails, orphaned user agents. |
 | `refresh_category_filter_hits` | daily 07:00 | production | Recomputes the filter hits of the AH-Kassen categories. |
 | `birthday_mails` | daily 15:53 | production | Birthday greetings to members whose birthday is tomorrow. |
-| `debtor_reminder` | on the 25th at 18:32 | production | Fee arrears reminders (more than 300 EUR). |
+| `debtor_reminder` | January, April, July, October, daily from the 15th at 18:30 until it has run | production | Fee arrears reminders (more than 300 EUR at the end of the quarter); while the bank import of the month is missing, a note to the treasurer instead. |
 | `standesdb_chronicles` | Tuesday 17:00 | production | The weekly anniversaries mail. |
 | `archive_health_check` | Tuesday 01:00 | production | Archive files against S3, report to archive administrators. |
 | `standesdb_health_check` | Tuesday 03:00 | production | Member images against S3, report to administrators. |
 | `db_backup` | daily 03:00 (`BACKUP_HOUR`) | production | Dump to S3, delete dumps older than `BACKUP_RETENTION_DAYS` (90 days in the template). |
 | `downsync` | daily 04:00 (`BACKUP_HOUR` + 1) | all except production | Mirror production, restore newest dump. |
 
-The host also runs two systemd timers that are not part of the scheduler: `podman-auto-update.timer` (nightly, shortly after midnight with a random delay up to 15 minutes) and `podman-prune.timer` (Sunday 04:00). Both follow the host clock, which is currently Vienna time.
+The host also runs two systemd timers that are not part of the scheduler: `podman-auto-update.timer` (nightly, shortly after midnight with a random delay up to 15 minutes) and `podman-prune.timer` (Sunday 04:00). On Debian, a security update that needs a restart is followed by a restart of the host at 02:30 the next night. All three follow the host clock, which `setup` sets to Vienna time.
 
 ### 4.4 Everyday commands on the host
 
@@ -771,7 +771,7 @@ dev/env/               *.env.example for every container
 
 **Garage on development.** Here Garage runs in its **own pod** (`vb-garage-pod`), reached through a local domain that resolves to the host gateway (the `AddHost` lines of the pod files). The stages that this repository deploys keep Garage inside `vb-api-pod` ([5.4](#54-garage-on-non-production-stages)).
 
-**Ports and routing.** Development listens on `127.0.0.1`: API 20000, intern 20001, www 20002, Garage 9000 and 9001. For real domain names (to test cookies and CORS as in production), set up your own DNS and reverse proxy, for example Caddy; that part is not in this repository.
+**Ports and routing.** Development listens on `127.0.0.1`: API 20000, intern 20001, www 20002, Garage 9000 and 9001. For real domain names (to test cookies and CORS as in production), set up your own DNS and reverse proxy, for example Caddy; that part is not in this repository. The Vite dev servers accept only `localhost` and IP addresses as host name, so put the domain of each into `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS` in `~/.env/vb-intern.env` and `~/.env/vb-www.env` (see the examples in `dev/env/`) and restart the container.
 
 **First start**
 

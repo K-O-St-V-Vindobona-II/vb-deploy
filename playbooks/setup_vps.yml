@@ -138,11 +138,26 @@
             state: present
 
     # ------------------------------------------------------------------
+    # 1a. Host timezone. The scheduled jobs of vb-api run in Europe/Vienna
+    #     (APP_TIMEZONE) whatever the host clock says, but host-level times
+    #     such as the automatic restart in 1b are read in the host's own
+    #     timezone. Many provider images start in UTC, which would move that
+    #     restart into the backup window, so the host keeps the same zone
+    #     as the jobs.
+    # ------------------------------------------------------------------
+    - name: Set the host timezone to the one of the scheduled jobs
+      community.general.timezone:
+        name: Europe/Vienna
+
+    # ------------------------------------------------------------------
     # 1b. Automatic security updates. The host is internet-facing and this
     #     playbook is only re-run for verification, so kernel, OpenSSH, libc
     #     and Podman fixes would otherwise wait for a manual run. Only
-    #     security updates are applied; a pending reboot (kernel) stays a
-    #     manual decision - Debian marks it in /var/run/reboot-required.
+    #     security updates are applied. On Debian a fix that only protects
+    #     after a restart (kernel, libc) leaves /var/run/reboot-required
+    #     behind, and the host then restarts by itself in the following
+    #     night. The Red Hat and SUSE paths only install the updates; a
+    #     pending restart stays a manual step there.
     # ------------------------------------------------------------------
     - name: Enable unattended security updates (Debian)
       when: ansible_os_family == "Debian"
@@ -158,6 +173,25 @@
             content: |
               APT::Periodic::Update-Package-Lists "1";
               APT::Periodic::Unattended-Upgrade "1";
+        # unattended-upgrades restarts the host only when its run left
+        # /var/run/reboot-required behind. The updates arrive in the morning
+        # (apt-daily-upgrade.timer, 06:00 to 07:00), so the restart follows
+        # at 02:30 host time (see 1a) of the next night: after the nightly
+        # image update shortly after midnight and before the backup at
+        # BACKUP_HOUR (03:00 in the templates), so no job is cut off. The
+        # services are offline for about a minute and start again like
+        # after any other restart. WithUsers: a forgotten SSH session must
+        # not hold back a security fix. The file name sorts after Debian's
+        # own 50unattended-upgrades, so these values win.
+        - ansible.builtin.copy:
+            dest: /etc/apt/apt.conf.d/60automatic-reboot
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              Unattended-Upgrade::Automatic-Reboot "true";
+              Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
+              Unattended-Upgrade::Automatic-Reboot-Time "02:30";
 
     - name: Enable automatic security updates (RedHat)
       when: ansible_os_family == "RedHat"

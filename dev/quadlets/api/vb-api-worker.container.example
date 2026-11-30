@@ -16,9 +16,10 @@ DropCapability=all
 
 Volume=<path-to-vb-fastapi-vue>/vb-api:/app:Z
 UserNS=keep-id
-Environment=WATCHFILES_FORCE_POLLING=true
-# Keep the interactive shell history out of the bind-mounted source tree: the
-# container's HOME is /app, which is the working tree.
+# No WATCHFILES_FORCE_POLLING: this worker runs without a file watcher.
+# No interactive shell history at all. The dev image's HOME=/tmp already keeps
+# it out of the bind-mounted source tree; this also keeps it out of the
+# container's writable layer for as long as the container lives.
 Environment=HISTFILE=/dev/null
 # The web container's own entrypoint already applies pending migrations on
 # every start - a second container running the same entrypoint concurrently
